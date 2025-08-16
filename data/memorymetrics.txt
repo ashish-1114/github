@@ -1,0 +1,60 @@
+<#
+.SYNOPSIS
+    Retrieves memory metrics for Azure VMs over the last 30 days with peak usage.
+.DESCRIPTION
+    This script collects Available Memory and Memory Usage Percentage metrics for all Azure VMs,
+    identifies peak usage, and exports the data to CSV.
+.NOTES
+    Requires Az PowerShell module and Monitoring Reader permissions
+#>
+
+# Connect to Azure
+Connect-AzAccount
+
+# Set time range (last 30 days)
+$endTime = Get-Date
+$startTime = $endTime.AddDays(-30)
+$timeGrain = "1d"  # Daily aggregation
+
+# Get all VMs
+$vms = Get-AzVM
+
+# Initialize results array
+$results = @()
+
+foreach ($vm in $vms) {
+    # Get memory metrics
+    $availableMem = Get-AzMetric -ResourceId $vm.Id -MetricName "Available Memory Bytes" -StartTime $startTime -EndTime $endTime -TimeGrain $timeGrain -AggregationType Maximum
+    $memPercent = Get-AzMetric -MetricName "Memory Usage Percentage" -ResourceId $vm.Id -StartTime $startTime -EndTime $endTime -TimeGrain $timeGrain -AggregationType Maximum
+    
+    # Calculate peak values
+    $peakAvailableMem = ($availableMem.Data | Measure-Object -Property Maximum -Maximum).Maximum
+    $peakMemPercent = ($memPercent.Data | Measure-Object -Property Maximum -Maximum).Maximum
+    
+    # Convert memory bytes to GB
+    $peakAvailableMemGB = [math]::Round($peakAvailableMem / 1GB, 2)
+    
+    # Get VM details
+    $vmSize = Get-AzVMSize -VMName $vm.Name -ResourceGroupName $vm.ResourceGroupName | 
+              Where-Object { $_.Name -eq $vm.HardwareProfile.VmSize }
+    
+    # Add to results
+    $results += [PSCustomObject]@{
+        VMName = $vm.Name
+        ResourceGroup = $vm.ResourceGroupName
+        Location = $vm.Location
+        VMSize = $vm.HardwareProfile.VmSize
+        TotalMemoryGB = $vmSize.MemoryInMB / 1024
+        PeakAvailableMemoryGB = $peakAvailableMemGB
+        PeakMemoryUsagePercent = $peakMemPercent
+        PeakUsageDate = ($memPercent.Data | Sort-Object Maximum -Descending | Select-Object -First 1).TimeStamp
+    }
+}
+
+# Export results
+$timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
+$results | Export-Csv -Path "AzureVMMemoryMetrics_$timestamp.csv" -NoTypeInformation
+
+# Display summary
+$results | Format-Table -AutoSize
+Write-Host "Report exported to AzureVMMemoryMetrics_$timestamp.csv" -ForegroundColor Green

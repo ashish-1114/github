@@ -1,0 +1,6 @@
+gradio
+langchain
+llama-index
+chromadb
+duckduckgo-search
+PyPDF2
